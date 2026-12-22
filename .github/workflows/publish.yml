@@ -1,0 +1,41 @@
+# Checks a Seamag APK and publishes it as a release. Runs only when a branch named publish/<version> is pushed.
+name: Publish Seamag
+on:
+  push:
+    branches: ["publish/**"]
+permissions:
+  contents: write
+concurrency: publish
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KEY: 8e0ed5a6e221aa6251a4bdec0b41ef3e26202b0d63f579ad7ca26e9380b8cf17
+    steps:
+      - uses: actions/checkout@v6
+      - name: Join and check the APK
+        run: |
+          set -euo pipefail
+          V=$(cat upload/version)
+          [[ "$V" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          APK="Seamag-$V.apk"
+          cat upload/part.* > "$APK"
+          echo "$(cat upload/sha256)  $APK" | sha256sum -c -
+          T=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$T/apksigner" verify --print-certs "$APK" > cert.txt
+          grep -q "SHA-256 digest: $KEY" cert.txt
+          "$T/aapt" dump badging "$APK" > info.txt
+          grep -q "^package: name='app.magnet.downloads' .*versionName='$V'" info.txt
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Publish
+        run: |
+          set -euo pipefail
+          if [ -e upload/test ]; then echo "Test only, nothing published"; exit 0; fi
+          gh release create "v$V" "Seamag-$V.apk" --draft --target main --title "Seamag $V" --notes-file upload/notes.md
+          gh release edit "v$V" --draft=false --latest
+      - name: Remove the upload branch
+        if: always()
+        run: git push origin --delete "$GITHUB_REF_NAME"
